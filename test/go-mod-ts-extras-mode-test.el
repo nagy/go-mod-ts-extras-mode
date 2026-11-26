@@ -510,6 +510,21 @@ require github.com/BurntSushi/TOML v1.0.0
                            "/tmp/cache/github.com/!burnt!sushi/!t!o!m!l@v1.0.0/")))
         (kill-buffer buf)))))
 
+(ert-deftest go-mod-ts-extras-cache-path-escapes-version-element ()
+  "A non-semver version carrying uppercase letters is escaped like the path."
+  (should (equal (go-mod-ts-extras--escape-cache-element "v1.0.0-RC1")
+                 "v1.0.0-!r!c1"))
+  (should (equal (go-mod-ts-extras--escape-cache-element "v1.2.3")
+                 "v1.2.3")))
+
+(ert-deftest go-mod-ts-extras-cache-path-passes-pseudo-version-through ()
+  "Pseudo-versions and +incompatible suffixes need no special escaping."
+  (should (equal (go-mod-ts-extras--escape-cache-element
+                  "v0.0.0-20260101120000-abcdef123456")
+                 "v0.0.0-20260101120000-abcdef123456"))
+  (should (equal (go-mod-ts-extras--escape-cache-element "v20.10.0+incompatible")
+                 "v20.10.0+incompatible")))
+
 (ert-deftest go-mod-ts-extras-filename-local-dir-replace ()
   "Replace spec targeting a local directory returns that directory."
   (skip-unless (treesit-ready-p 'gomod))

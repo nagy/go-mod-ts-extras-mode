@@ -176,20 +176,31 @@ GOPRIVATE is a comma-separated list of glob patterns in Go's
 
 ;;; Module cache path
 
+(defun go-mod-ts-extras--escape-cache-element (s)
+  "Return S escaped the way Go's module cache escapes path and version elements.
+Go's `module.EscapePath' and `module.EscapeVersion' both run the same
+`escapeString': an uppercase ASCII letter becomes `!' followed by its
+lowercase form, and every other character passes through.  Neither
+doubles `!'; both reject it outright, so a module path or version that
+contains one has no cache entry to name.  Pseudo-versions and
+`+incompatible' suffixes therefore need no special case."
+  (let ((case-fold-search nil))
+    (replace-regexp-in-string
+     "[A-Z]"
+     (lambda (c) (concat "!" (downcase c)))
+     s t t)))
+
 (defun go-mod-ts-extras--module-cache-path (module-path version)
   "Return the filesystem path for MODULE-PATH@VERSION in the Go module cache.
-Go's module cache escapes uppercase letters as `!lowercase', like
-`module.EscapePath' does.
-Note: this matches the cache directory naming for module paths, but is a
-heuristic for full paths: pseudo-versions escape `+' as `!pseudo' and literal
-`!' characters are doubled, which this does not account for."
+The cache names a module directory `EscapePath(path)@EscapeVersion(version)',
+where the escape turns each uppercase letter into `!' plus its lowercase
+form, as `go/internal/module' does.  The version element is escaped too,
+because Go permits non-semver versions, which may carry uppercase letters."
   (concat (go-mod-ts-extras--pkg-file-prefix)
-          (let ((case-fold-search nil))
-            (replace-regexp-in-string
-             "[A-Z]"
-             (lambda (c) (concat "!" (downcase c)))
-             module-path t t))
-          "@" version "/"))
+          (go-mod-ts-extras--escape-cache-element module-path)
+          "@"
+          (go-mod-ts-extras--escape-cache-element version)
+          "/"))
 
 ;;; Thing-at-point providers
 

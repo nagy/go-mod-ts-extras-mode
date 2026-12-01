@@ -21,7 +21,7 @@
 ;; Author: Daniel Nagy <danielnagy@posteo.de>
 ;; Version: 0.1.0
 ;; Keywords: languages, tools
-;; Package-Requires: ((emacs "30.1"))
+;; Package-Requires: ((emacs "31.1"))
 ;; URL: https://github.com/nagy/go-mod-ts-extras-mode
 
 ;;; Commentary:
@@ -153,14 +153,14 @@ characters are matched literally."
         (len (length pattern)))
     (while (< i len)
       (let ((c (aref pattern i)))
-        (cl-incf i)
+        (incf i)
         (cond
          ((eq c ?*) (setq re (concat re "[^/]*")))
          ((eq c ??) (setq re (concat re "[^/]")))
          ((eq c ?\\)
           (when (< i len)
             (setq re (concat re (regexp-quote (string (aref pattern i)))))
-            (cl-incf i)))
+            (incf i)))
          ((member c '(?\[ ?\] ?^ ?$ ?. ?+ ?\( ?\) ?\{ ?\} ?|))
           (setq re (concat re "\\" (string c))))
          (t (setq re (concat re (string c)))))))
@@ -301,13 +301,13 @@ When enabled, this mode:
                                   (remove '(filename . go-mod-ts-extras--filename-provider)
                                           thing-at-point-provider-alist)))))
 
-  ;; Bounds providers (Emacs 30.1+).
+  ;; Bounds providers.
   (setq-local bounds-of-thing-at-point-provider-alist
               (cons '(url . go-mod-ts-extras--bounds-of-thing-at-point)
                     (remove '(url . go-mod-ts-extras--bounds-of-thing-at-point)
                             bounds-of-thing-at-point-provider-alist)))
-  ;; Treesit font-lock rules using the Emacs 30.1 API, which correctly
-  ;; appends the feature without shifting existing features.
+  ;; Treesit font-lock rules.  `treesit-add-font-lock-rules' appends the
+  ;; feature without shifting the features that are already enabled.
   (when go-mod-ts-extras-highlight-modules
     (treesit-add-font-lock-rules
      go-mod-ts-extras--font-lock-rules)
@@ -332,12 +332,11 @@ When enabled, this mode:
   (setq-local bounds-of-thing-at-point-provider-alist
               (remove '(url . go-mod-ts-extras--bounds-of-thing-at-point)
                       bounds-of-thing-at-point-provider-alist))
-  ;; Treesit font-lock rules.  Identify our setting by the feature
-  ;; symbol at position 2 in the list (QUERY ENABLE FEATURE OVERRIDE ...).
+  ;; Treesit font-lock rules.  Identify our settings by their feature.
   (when go-mod-ts-extras-highlight-modules
     (setq-local treesit-font-lock-settings
                 (cl-remove 'go-mod-extras treesit-font-lock-settings
-                           :key (lambda (s) (nth 2 s))))
+                           :key #'treesit-font-lock-setting-feature))
     ;; Our rule is gone; no recompute needed.  (A bare
     ;; `treesit-font-lock-recompute-features' call would reset other
     ;; features' enablement from `treesit-font-lock-feature-list'.)

@@ -3,7 +3,7 @@
 ## Purpose
 
 `go-mod-ts-extras-mode`: Emacs minor mode that adds pkg.go.dev integration to
-`go-mod-ts-mode` buffers. Emacs 30.1 or newer. License: AGPL-3.0-or-later. The
+`go-mod-ts-mode` buffers. Emacs 31.1 or newer. License: AGPL-3.0-or-later. The
 `;;; Commentary:` header in `go-mod-ts-extras-mode.el` holds the feature list.
 
 ## Layout

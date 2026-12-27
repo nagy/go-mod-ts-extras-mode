@@ -208,61 +208,62 @@ because Go permits non-semver versions, which may carry uppercase letters."
 
 (defvar go-mod-ts-extras-mode)
 
-(defun go-mod-ts-extras--spec-info ()
-  "Return (module-path . version) for the module at point, or nil.
-For replace_spec, only the replacement (second) module_path qualifies.
-The version is the one that follows the relevant module_path node,
-fixing the bug where a replace spec `old v1 => new v2' returned v1."
-  (when (and go-mod-ts-extras-mode
-             (derived-mode-p 'go-mod-ts-mode)
-             (treesit-ready-p 'gomod))
+(defun go-mod-ts-extras--active-p ()
+  "Return non-nil when the mode can resolve go.mod context at point."
+  (and go-mod-ts-extras-mode
+       (derived-mode-p 'go-mod-ts-mode)
+       (treesit-ready-p 'gomod)))
+
+(defun go-mod-ts-extras--context-at-point ()
+  "Return the module context at point as a plist, or nil.
+For a module require or replace target, the plist has :kind `require' or
+`replace', :module-path, :version, and :module-path-node.
+For a local-directory replace target, it has :kind `replace-local',
+:file-path, and :file-path-node.  Point on the original side of a replace
+spec has no context."
+  (when (go-mod-ts-extras--active-p)
     (when-let* ((node (treesit-node-at (point)))
-                (spec (go-mod-ts-extras--find-spec-node node))
-                (mp-node (go-mod-ts-extras--spec-module-path-node spec node))
-                (module-path (treesit-node-text mp-node))
-                (ver-node (go-mod-ts-extras--find-version-after spec mp-node))
-                (version (treesit-node-text ver-node)))
-      (cons module-path version))))
+                (spec (go-mod-ts-extras--find-spec-node node)))
+      (let ((type (treesit-node-type spec)))
+        (if (and (equal type "replace_spec")
+                 (equal (treesit-node-type node) "file_path"))
+            (list :kind 'replace-local
+                  :file-path (treesit-node-text node)
+                  :file-path-node node)
+          (when-let* ((mp-node (go-mod-ts-extras--spec-module-path-node spec node))
+                      (ver-node (go-mod-ts-extras--find-version-after spec mp-node)))
+            (list :kind (if (equal type "replace_spec") 'replace 'require)
+                  :module-path (treesit-node-text mp-node)
+                  :version (treesit-node-text ver-node)
+                  :module-path-node mp-node)))))))
 
 (defun go-mod-ts-extras--url-provider ()
   "Return the pkg.go.dev URL for the module path at point.
-Returns nil for private modules (matching GOPRIVATE)."
-  (when-let* ((spec (go-mod-ts-extras--spec-info))
-              ((not (go-mod-ts-extras--private-p (car spec)))))
+Returns nil for local replace targets and private modules (matching GOPRIVATE)."
+  (when-let* ((context (go-mod-ts-extras--context-at-point))
+              (module-path (plist-get context :module-path))
+              ((not (go-mod-ts-extras--private-p module-path))))
     (format go-mod-ts-extras-pkg-url-template
-            (car spec) (cdr spec))))
+            module-path (plist-get context :version))))
 
 (defun go-mod-ts-extras--filename-provider ()
   "Return the local file path for the module path at point, or nil.
 The path respects Go's module cache escaping (uppercase → !lowercase).
 For a replace spec targeting a local directory (`replace a => ./dir'),
 returns that directory itself."
-  (when (and go-mod-ts-extras-mode
-             (derived-mode-p 'go-mod-ts-mode)
-             (treesit-ready-p 'gomod))
-    (or
-     ;; Local-directory replace target: `replace a => ./dir'.
-     (when-let* ((node (treesit-node-at (point)))
-                 ((equal (treesit-node-type node) "file_path"))
-                 (spec (go-mod-ts-extras--find-spec-node node))
-                 ((equal (treesit-node-type spec) "replace_spec")))
-       (treesit-node-text node))
-     ;; Module cache path for the module under point.
-     (when-let* ((spec (go-mod-ts-extras--spec-info)))
-       (go-mod-ts-extras--module-cache-path (car spec) (cdr spec))))))
+  (when-let* ((context (go-mod-ts-extras--context-at-point)))
+    (if (eq (plist-get context :kind) 'replace-local)
+        (plist-get context :file-path)
+      (go-mod-ts-extras--module-cache-path
+       (plist-get context :module-path)
+       (plist-get context :version)))))
 
 (defun go-mod-ts-extras--bounds-of-thing-at-point ()
   "Return (START . END) for the module_path under point, or nil."
-  (when (and go-mod-ts-extras-mode
-             (derived-mode-p 'go-mod-ts-mode)
-             (treesit-ready-p 'gomod))
-    (when-let* ((node (treesit-node-at (point)))
-                (spec (go-mod-ts-extras--find-spec-node node))
-                (mp-node (go-mod-ts-extras--spec-module-path-node spec node)))
-      (cons (treesit-node-start mp-node)
-            (treesit-node-end mp-node)))))
-
-
+  (when-let* ((context (go-mod-ts-extras--context-at-point))
+              (node (plist-get context :module-path-node)))
+    (cons (treesit-node-start node)
+          (treesit-node-end node))))
 
 ;;; Minor mode
 

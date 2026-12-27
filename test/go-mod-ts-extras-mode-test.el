@@ -1048,5 +1048,56 @@ require github.com/x v1.0.0
       (customize-set-variable 'go-mod-ts-extras-highlight-modules t)
       (kill-buffer buf))))
 
+(ert-deftest go-mod-ts-extras-font-lock-option-setopt-local ()
+  "`setopt-local' changes highlighting only in the current buffer."
+  (skip-unless (treesit-ready-p 'gomod))
+  (let ((buf (go-mod-ts-extras-test--with-buffer
+              "module m
+
+go 1.26.3
+
+require github.com/x v1.0.0
+" t))
+        (other (go-mod-ts-extras-test--with-buffer
+                "module m
+
+go 1.26.3
+
+require github.com/y v1.0.0
+" t)))
+    (unwind-protect
+        (with-current-buffer buf
+          (font-lock-ensure)
+          (let ((default (default-value 'go-mod-ts-extras-highlight-modules)))
+            (setopt-local go-mod-ts-extras-highlight-modules nil)
+            (should-not (go-mod-ts-extras--font-lock-feature-present-p))
+            (should (eq (default-value 'go-mod-ts-extras-highlight-modules)
+                        default))
+            (with-current-buffer other
+              (should (go-mod-ts-extras--font-lock-feature-enabled-p)))
+            (setopt-local go-mod-ts-extras-highlight-modules t)
+            (should (go-mod-ts-extras--font-lock-feature-enabled-p))))
+      (kill-buffer buf)
+      (kill-buffer other))))
+
+(ert-deftest go-mod-ts-extras-font-lock-recompute-reenabled ()
+  "Enabling the mode re-enables our feature after a feature reset."
+  (skip-unless (treesit-ready-p 'gomod))
+  (let ((buf (go-mod-ts-extras-test--with-buffer
+              "module m
+
+go 1.26.3
+
+require github.com/x v1.0.0
+" t)))
+    (unwind-protect
+        (with-current-buffer buf
+          (font-lock-ensure)
+          (treesit-font-lock-recompute-features)
+          (should-not (go-mod-ts-extras--font-lock-feature-enabled-p))
+          (go-mod-ts-extras-mode 1)
+          (should (go-mod-ts-extras--font-lock-feature-enabled-p)))
+      (kill-buffer buf))))
+
 (provide 'go-mod-ts-extras-mode-test)
 ;;; go-mod-ts-extras-mode-test.el ends here

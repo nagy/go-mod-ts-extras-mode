@@ -90,13 +90,19 @@ The plist has :url-template, :pkg-file-prefix, and :goprivate."
 (defcustom go-mod-ts-extras-highlight-modules t
   "When non-nil, underline module paths in require/replace specs."
   :type 'boolean
-  :set (lambda (symbol value)
-         (set-default symbol value)
-         (dolist (buffer (buffer-list))
-           (with-current-buffer buffer
-             (when (and (bound-and-true-p go-mod-ts-extras-mode)
-                        (derived-mode-p 'go-mod-ts-mode))
-               (go-mod-ts-extras--sync-font-lock)))))
+  :set (lambda (symbol value &optional buffer-local)
+         (if buffer-local
+             (progn
+               (set-local symbol value)
+               (when (and (bound-and-true-p go-mod-ts-extras-mode)
+                          (derived-mode-p 'go-mod-ts-mode))
+                 (go-mod-ts-extras--sync-font-lock)))
+           (set-default symbol value)
+           (dolist (buffer (buffer-list))
+             (with-current-buffer buffer
+               (when (and (bound-and-true-p go-mod-ts-extras-mode)
+                          (derived-mode-p 'go-mod-ts-mode))
+                 (go-mod-ts-extras--sync-font-lock))))))
   :group 'go-mod-ts-extras)
 
 (defface go-mod-ts-extras-module-path-face
@@ -120,9 +126,18 @@ The plist has :url-template, :pkg-file-prefix, and :goprivate."
                  'go-mod-extras))
            treesit-font-lock-settings))
 
+(defun go-mod-ts-extras--font-lock-feature-enabled-p ()
+  "Return non-nil when our font-lock feature is installed and enabled."
+  (cl-some (lambda (setting)
+             (and (eq (treesit-font-lock-setting-feature setting)
+                      'go-mod-extras)
+                  (treesit-font-lock-setting-enable setting)))
+           treesit-font-lock-settings))
+
 (defun go-mod-ts-extras--sync-font-lock ()
   "Sync the go-mod-extras feature with mode and option state."
   (let ((present (go-mod-ts-extras--font-lock-feature-present-p))
+        (enabled (go-mod-ts-extras--font-lock-feature-enabled-p))
         (wanted (and go-mod-ts-extras-mode
                      go-mod-ts-extras-highlight-modules
                      (derived-mode-p 'go-mod-ts-mode)
@@ -134,6 +149,10 @@ The plist has :url-template, :pkg-file-prefix, and :goprivate."
       ;; `treesit-font-lock-recompute-features' call would reset enablement
       ;; from `treesit-font-lock-feature-list', which does not contain
       ;; `go-mod-extras', silently disabling our rule.
+      (treesit-font-lock-recompute-features '(go-mod-extras))
+      (font-lock-flush)
+      (font-lock-ensure))
+     ((and wanted (not enabled))
       (treesit-font-lock-recompute-features '(go-mod-extras))
       (font-lock-flush)
       (font-lock-ensure))

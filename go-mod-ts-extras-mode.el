@@ -296,12 +296,50 @@ returns that directory itself."
        (plist-get context :module-path)
        (plist-get context :version)))))
 
-(defun go-mod-ts-extras--bounds-of-thing-at-point ()
+(defun go-mod-ts-extras--node-bounds (node)
+  "Return (START . END) for NODE."
+  (cons (treesit-node-start node)
+        (treesit-node-end node)))
+
+(defun go-mod-ts-extras--url-bounds-of-thing-at-point ()
   "Return (START . END) for the module_path under point, or nil."
   (when-let* ((context (go-mod-ts-extras--context-at-point))
               (node (plist-get context :module-path-node)))
-    (cons (treesit-node-start node)
-          (treesit-node-end node))))
+    (go-mod-ts-extras--node-bounds node)))
+
+(defun go-mod-ts-extras--filename-bounds-of-thing-at-point ()
+  "Return bounds of the module_path or file_path under point, or nil."
+  (when-let* ((context (go-mod-ts-extras--context-at-point))
+              (node (or (plist-get context :file-path-node)
+                        (plist-get context :module-path-node))))
+    (go-mod-ts-extras--node-bounds node)))
+
+(defconst go-mod-ts-extras--providers
+  '((url
+     (value . go-mod-ts-extras--url-provider)
+     (bounds . go-mod-ts-extras--url-bounds-of-thing-at-point))
+    (filename
+     (value . go-mod-ts-extras--filename-provider)
+     (bounds . go-mod-ts-extras--filename-bounds-of-thing-at-point)))
+  "Thing-at-point providers registered while the mode is enabled.")
+
+(defun go-mod-ts-extras--provider-entries (kind)
+  "Return our provider pairs of KIND from `go-mod-ts-extras--providers'."
+  (let (entries)
+    (dolist (spec go-mod-ts-extras--providers)
+      (when-let* ((provider (alist-get kind (cdr spec))))
+        (push (cons (car spec) provider) entries)))
+    (nreverse entries)))
+
+(defun go-mod-ts-extras--update-provider-alist (variable entries enable)
+  "Update buffer-local VARIABLE with our exact provider ENTRIES.
+Remove ENTRIES first for idempotency, preserving other providers; add them
+when ENABLE is non-nil."
+  (let* ((current (symbol-value variable))
+         (others (cl-remove-if (lambda (entry) (member entry entries))
+                               current))
+         (updated (if enable (append entries others) others)))
+    (set (make-local-variable variable) updated)))
 
 ;;; Minor mode
 
@@ -328,39 +366,26 @@ When enabled, this mode:
       (go-mod-ts-extras--enable)
     (go-mod-ts-extras--disable)))
 
+(defun go-mod-ts-extras--register-providers (enable)
+  "Install our `thing-at-point' value and bounds providers when ENABLE is non-nil.
+Otherwise remove them."
+  (go-mod-ts-extras--update-provider-alist
+   'thing-at-point-provider-alist
+   (go-mod-ts-extras--provider-entries 'value)
+   enable)
+  (go-mod-ts-extras--update-provider-alist
+   'bounds-of-thing-at-point-provider-alist
+   (go-mod-ts-extras--provider-entries 'bounds)
+   enable))
+
 (defun go-mod-ts-extras--enable ()
   "Register `thing-at-point' providers and treesit font-lock rules."
-  ;; Thing-at-point providers (url and filename).
-  ;; Remove-first-then-add for idempotency; use exact-pair removal so
-  ;; other packages' providers are not deleted.
-  (setq-local thing-at-point-provider-alist
-              (cons '(url . go-mod-ts-extras--url-provider)
-                    (cons '(filename . go-mod-ts-extras--filename-provider)
-                          (remove '(url . go-mod-ts-extras--url-provider)
-                                  (remove '(filename . go-mod-ts-extras--filename-provider)
-                                          thing-at-point-provider-alist)))))
-
-  ;; Bounds providers.
-  (setq-local bounds-of-thing-at-point-provider-alist
-              (cons '(url . go-mod-ts-extras--bounds-of-thing-at-point)
-                    (remove '(url . go-mod-ts-extras--bounds-of-thing-at-point)
-                            bounds-of-thing-at-point-provider-alist)))
+  (go-mod-ts-extras--register-providers t)
   (go-mod-ts-extras--sync-font-lock))
 
 (defun go-mod-ts-extras--disable ()
   "Unregister `thing-at-point' providers and treesit font-lock rules."
-  ;; Thing-at-point providers.  Remove our exact pairs only.
-  (setq-local thing-at-point-provider-alist
-              (remove '(url . go-mod-ts-extras--url-provider)
-                      thing-at-point-provider-alist))
-  (setq-local thing-at-point-provider-alist
-              (remove '(filename . go-mod-ts-extras--filename-provider)
-                      thing-at-point-provider-alist))
-
-  ;; Bounds providers.
-  (setq-local bounds-of-thing-at-point-provider-alist
-              (remove '(url . go-mod-ts-extras--bounds-of-thing-at-point)
-                      bounds-of-thing-at-point-provider-alist))
+  (go-mod-ts-extras--register-providers nil)
   (go-mod-ts-extras--sync-font-lock))
 
 (provide 'go-mod-ts-extras-mode)

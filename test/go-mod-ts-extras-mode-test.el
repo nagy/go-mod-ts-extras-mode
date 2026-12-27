@@ -764,6 +764,70 @@ go 1.20
           (should-not (bounds-of-thing-at-point 'url)))
       (kill-buffer buf))))
 
+(ert-deftest go-mod-ts-extras-bounds-of-filename ()
+  "`bounds-of-thing-at-point' for filename returns the module_path region."
+  (skip-unless (treesit-ready-p 'gomod))
+  (let ((buf (go-mod-ts-extras-test--with-buffer
+              "module m
+
+go 1.20
+
+require github.com/google/uuid v1.6.0
+" t)))
+    (unwind-protect
+        (with-current-buffer buf
+          (goto-char (point-min))
+          (search-forward "github.com/google/uuid")
+          (goto-char (match-beginning 0))
+          (let* ((bounds (bounds-of-thing-at-point 'filename))
+                 (region (when bounds
+                           (buffer-substring-no-properties
+                            (car bounds) (cdr bounds)))))
+            (should bounds)
+            (should (equal region "github.com/google/uuid"))))
+      (kill-buffer buf))))
+
+(ert-deftest go-mod-ts-extras-bounds-of-filename-local-dir-replace ()
+  "Filename bounds cover a local-directory replace target."
+  (skip-unless (treesit-ready-p 'gomod))
+  (let ((buf (go-mod-ts-extras-test--with-buffer
+              "module m
+
+go 1.20
+
+replace example.com/foo => ./local-fork
+" t)))
+    (unwind-protect
+        (with-current-buffer buf
+          (goto-char (point-min))
+          (search-forward "./local-fork")
+          (goto-char (match-beginning 0))
+          (let* ((bounds (bounds-of-thing-at-point 'filename))
+                 (region (when bounds
+                           (buffer-substring-no-properties
+                            (car bounds) (cdr bounds)))))
+            (should bounds)
+            (should (equal region "./local-fork"))))
+      (kill-buffer buf))))
+
+(ert-deftest go-mod-ts-extras-bounds-of-url-local-dir-replace ()
+  "URL bounds are nil for a local-directory replace target."
+  (skip-unless (treesit-ready-p 'gomod))
+  (let ((buf (go-mod-ts-extras-test--with-buffer
+              "module m
+
+go 1.20
+
+replace example.com/foo => ./local-fork
+" t)))
+    (unwind-protect
+        (with-current-buffer buf
+          (goto-char (point-min))
+          (search-forward "./local-fork")
+          (goto-char (match-beginning 0))
+          (should-not (bounds-of-thing-at-point 'url)))
+      (kill-buffer buf))))
+
 ;;; Font-lock tests
 
 (ert-deftest go-mod-ts-extras-font-lock-adds-rules ()

@@ -73,13 +73,19 @@ falling back to $GOPATH/pkg/mod and then ~/go/pkg/mod/."
   :group 'go-mod-ts-extras)
 
 (defun go-mod-ts-extras--pkg-file-prefix ()
-  "Return the Go module cache directory prefix, with trailing slash."
-  (file-name-as-directory
-   (or go-mod-ts-extras-pkg-file-prefix
-       (getenv "GOMODCACHE")
-       (let ((gopath (or (getenv "GOPATH")
-                         (expand-file-name "~/go"))))
-         (expand-file-name "pkg/mod/" gopath)))))
+  "Return the configured Go module cache directory prefix."
+  (or go-mod-ts-extras-pkg-file-prefix
+      (getenv "GOMODCACHE")
+      (let ((gopath (or (getenv "GOPATH")
+                        (expand-file-name "~/go"))))
+        (expand-file-name "pkg/mod/" gopath))))
+
+(defun go-mod-ts-extras--policy ()
+  "Return current policy values from user options and environment.
+The plist has :url-template, :pkg-file-prefix, and :goprivate."
+  (list :url-template go-mod-ts-extras-pkg-url-template
+        :pkg-file-prefix (go-mod-ts-extras--pkg-file-prefix)
+        :goprivate (getenv "GOPRIVATE")))
 
 (defcustom go-mod-ts-extras-highlight-modules t
   "When non-nil, underline module paths in require/replace specs."
@@ -206,15 +212,21 @@ characters are matched literally."
          (t (setq re (concat re (string c)))))))
     (concat "\\`" re "\\(/.*\\)?\\'")))
 
-(defun go-mod-ts-extras--private-p (module-path)
-  "Return non-nil if MODULE-PATH matches a GOPRIVATE pattern.
+(defun go-mod-ts-extras--private-p (module-path goprivate)
+  "Return non-nil if MODULE-PATH matches a pattern in GOPRIVATE.
 GOPRIVATE is a comma-separated list of glob patterns in Go's
 `path.Match' syntax, where `*' does not match `/'."
-  (when-let* ((goprivate (getenv "GOPRIVATE")))
+  (when goprivate
     (cl-some (lambda (pat)
                (string-match-p (go-mod-ts-extras--glob-to-regexp pat)
                                module-path))
              (split-string goprivate "," t " "))))
+
+;;; Module URL
+
+(defun go-mod-ts-extras--module-url (module-path version template)
+  "Return the pkg.go.dev URL for MODULE-PATH at VERSION using TEMPLATE."
+  (format template module-path version))
 
 ;;; Module cache path
 
@@ -232,13 +244,14 @@ contains one has no cache entry to name.  Pseudo-versions and
      (lambda (c) (concat "!" (downcase c)))
      s t t)))
 
-(defun go-mod-ts-extras--module-cache-path (module-path version)
-  "Return the filesystem path for MODULE-PATH@VERSION in the Go module cache.
+(defun go-mod-ts-extras--module-cache-path (module-path version prefix)
+  "Return the filesystem path for MODULE-PATH@VERSION under cache PREFIX.
 The cache names a module directory `EscapePath(path)@EscapeVersion(version)',
 where the escape turns each uppercase letter into `!' plus its lowercase
 form, as `go/internal/module' does.  The version element is escaped too,
-because Go permits non-semver versions, which may carry uppercase letters."
-  (concat (go-mod-ts-extras--pkg-file-prefix)
+because Go permits non-semver versions, which may carry uppercase letters.
+PREFIX need not end in a slash."
+  (concat (file-name-as-directory prefix)
           (go-mod-ts-extras--escape-cache-element module-path)
           "@"
           (go-mod-ts-extras--escape-cache-element version)
@@ -280,9 +293,13 @@ spec has no context."
 Returns nil for local replace targets and private modules (matching GOPRIVATE)."
   (when-let* ((context (go-mod-ts-extras--context-at-point))
               (module-path (plist-get context :module-path))
-              ((not (go-mod-ts-extras--private-p module-path))))
-    (format go-mod-ts-extras-pkg-url-template
-            module-path (plist-get context :version))))
+              (policy (go-mod-ts-extras--policy))
+              ((not (go-mod-ts-extras--private-p
+                     module-path (plist-get policy :goprivate)))))
+    (go-mod-ts-extras--module-url
+     module-path
+     (plist-get context :version)
+     (plist-get policy :url-template))))
 
 (defun go-mod-ts-extras--filename-provider ()
   "Return the local file path for the module path at point, or nil.
@@ -292,9 +309,11 @@ returns that directory itself."
   (when-let* ((context (go-mod-ts-extras--context-at-point)))
     (if (eq (plist-get context :kind) 'replace-local)
         (plist-get context :file-path)
-      (go-mod-ts-extras--module-cache-path
-       (plist-get context :module-path)
-       (plist-get context :version)))))
+      (let ((policy (go-mod-ts-extras--policy)))
+        (go-mod-ts-extras--module-cache-path
+         (plist-get context :module-path)
+         (plist-get context :version)
+         (plist-get policy :pkg-file-prefix))))))
 
 (defun go-mod-ts-extras--node-bounds (node)
   "Return (START . END) for NODE."

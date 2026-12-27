@@ -220,6 +220,13 @@ require github.com/google/uuid v1.6.0
                            "https://example.com/github.com/google/uuid")))
         (kill-buffer buf)))))
 
+(ert-deftest go-mod-ts-extras-module-url-format ()
+  "Module URL formatting takes its template explicitly."
+  (should (equal (go-mod-ts-extras--module-url
+                  "example.com/foo" "v1.2.3"
+                  "https://example.test/%s@%s")
+                 "https://example.test/example.com/foo@v1.2.3")))
+
 (ert-deftest go-mod-ts-extras-url-indirect-dependency ()
   "URL detection works for indirect dependencies (with // indirect comment)."
   (skip-unless (treesit-ready-p 'gomod))
@@ -265,6 +272,14 @@ require (
       (kill-buffer buf))))
 
 ;;; GOPRIVATE tests
+
+(ert-deftest go-mod-ts-extras-private-p-explicit-goprivate ()
+  "GOPRIVATE matching takes the pattern list explicitly."
+  (should (go-mod-ts-extras--private-p "gitlab.internal/foo"
+                                       "gitlab.internal/*"))
+  (should-not (go-mod-ts-extras--private-p "github.com/x"
+                                            "gitlab.internal/*"))
+  (should-not (go-mod-ts-extras--private-p "github.com/x" nil)))
 
 (ert-deftest go-mod-ts-extras-url-goprivate-match ()
   "URL detection should return nil for modules matching GOPRIVATE."
@@ -524,6 +539,13 @@ require github.com/BurntSushi/TOML v1.0.0
                  "v0.0.0-20260101120000-abcdef123456"))
   (should (equal (go-mod-ts-extras--escape-cache-element "v20.10.0+incompatible")
                  "v20.10.0+incompatible")))
+
+(ert-deftest go-mod-ts-extras-module-cache-path-explicit-prefix ()
+  "Module cache path takes its prefix explicitly."
+  (should (equal (go-mod-ts-extras--module-cache-path
+                  "github.com/BurntSushi/TOML" "v1.0.0-RC1" "/tmp/cache")
+                 (concat "/tmp/cache/github.com/!burnt!sushi/"
+                         "!t!o!m!l@v1.0.0-!r!c1/"))))
 
 (ert-deftest go-mod-ts-extras-filename-local-dir-replace ()
   "Replace spec targeting a local directory returns that directory."

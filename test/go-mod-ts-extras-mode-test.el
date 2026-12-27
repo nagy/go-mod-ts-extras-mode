@@ -273,6 +273,69 @@ require (
 
 ;;; GOPRIVATE tests
 
+(ert-deftest go-mod-ts-extras-path-match-wildcards ()
+  "`path.Match' wildcards match within path elements only."
+  (should (go-mod-ts-extras--path-match "github.com/*" "github.com/foo"))
+  (should-not (go-mod-ts-extras--path-match "github.com/*" "github.com/foo/bar"))
+  (should (go-mod-ts-extras--path-match "a*/b?c" "abc/bxc"))
+  (should-not (go-mod-ts-extras--path-match "a*/b?c" "abc/b/c"))
+  (should (go-mod-ts-extras--path-match "a\\*b" "a*b"))
+  (should-not (go-mod-ts-extras--path-match "a\\*b" "axb"))
+  (should-not (go-mod-ts-extras--path-match "*" "a/b"))
+  (should (go-mod-ts-extras--path-match "*" ""))
+  (should-not (go-mod-ts-extras--path-match "?" "/")))
+
+(ert-deftest go-mod-ts-extras-path-match-classes ()
+  "`path.Match' classes support ranges, negation, and escapes."
+  (should (go-mod-ts-extras--path-match "[a-c]x" "bx"))
+  (should-not (go-mod-ts-extras--path-match "[a-c]x" "dx"))
+  (should (go-mod-ts-extras--path-match "[^a-c]x" "dx"))
+  (should-not (go-mod-ts-extras--path-match "[^a-c]x" "bx"))
+  (should (go-mod-ts-extras--path-match "[a-c]*" "bxxx"))
+  (should (go-mod-ts-extras--path-match "[\\-]" "-"))
+  (should (go-mod-ts-extras--path-match "[\\]]" "]")))
+
+(ert-deftest go-mod-ts-extras-path-match-go-conformance ()
+  "`path.Match' cases follow Go's test table."
+  (dolist (case '(("a*b*c*d*e*/f" "axbxcxdxe/f" t)
+                  ("a*b*c*d*e*/f" "axbxcxdxe/xxx/f" nil)
+                  ("a*b?c*x" "abxbbxdbxebxczzx" t)
+                  ("a?b" "a☺b" t)
+                  ("a???b" "a☺b" nil)
+                  ("a[^a]b" "a☺b" t)
+                  ("[a-ζ]*" "α" t)
+                  ("*[a-ζ]" "A" nil)
+                  ("[\\]a]" "]" t)
+                  ("[x\\-]" "-" t)
+                  ("[a-b-c]" "a" nil)))
+    (should (eq (and (go-mod-ts-extras--path-match (car case) (cadr case))
+                     t)
+                (nth 2 case)))))
+
+(ert-deftest go-mod-ts-extras-path-match-malformed ()
+  "Malformed `path.Match' patterns never match."
+  (should-not (go-mod-ts-extras--path-match "[" "["))
+  (should-not (go-mod-ts-extras--path-match "[]" ""))
+  (should-not (go-mod-ts-extras--path-match "\\" "\\"))
+  (should-not (go-mod-ts-extras--path-match "[a-" "a-"))
+  (should (go-mod-ts-extras--path-match "" ""))
+  (should-not (go-mod-ts-extras--path-match "" "a")))
+
+(ert-deftest go-mod-ts-extras-private-p-prefix-patterns ()
+  "GOPRIVATE matching follows Go's prefix pattern rules."
+  (should (go-mod-ts-extras--private-p "example.com/foo/bar"
+                                       "example.com/foo"))
+  (should-not (go-mod-ts-extras--private-p "example.org/foo"
+                                            "example.com/foo"))
+  (should (go-mod-ts-extras--private-p "gitb.internal/foo"
+                                       "git[a-c].internal/*"))
+  (should-not (go-mod-ts-extras--private-p "gitd.internal/foo"
+                                            "git[a-c].internal/*"))
+  (should (go-mod-ts-extras--private-p "example.com/foo"
+                                       "other.com/*,example.com/foo/"))
+  (should-not (go-mod-ts-extras--private-p "example.com/foo" "["))
+  (should-not (go-mod-ts-extras--private-p "example.com/foo" nil)))
+
 (ert-deftest go-mod-ts-extras-private-p-explicit-goprivate ()
   "GOPRIVATE matching takes the pattern list explicitly."
   (should (go-mod-ts-extras--private-p "gitlab.internal/foo"

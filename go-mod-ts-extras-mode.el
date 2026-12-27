@@ -189,38 +189,221 @@ Returns the node, or nil."
 
 ;;; GOPRIVATE glob matching
 
-(defun go-mod-ts-extras--glob-to-regexp (pattern)
-  "Convert a Go `path.Match' PATTERN to an Emacs regexp.
-In Go's path.Match, `*' matches any sequence of non-`/' characters,
-`?' matches any single non-`/' character, and other regexp-special
-characters are matched literally."
-  (let ((re "")
-        (i 0)
-        (len (length pattern)))
-    (while (< i len)
+(defun go-mod-ts-extras--path-match-class-char (pattern i)
+  "Read one character class member from PATTERN at index I.
+Return (CHAR . NEXT-INDEX), or nil if PATTERN is malformed at I."
+  (let ((len (length pattern)))
+    (when (< i len)
       (let ((c (aref pattern i)))
-        (incf i)
-        (cond
-         ((eq c ?*) (setq re (concat re "[^/]*")))
-         ((eq c ??) (setq re (concat re "[^/]")))
-         ((eq c ?\\)
-          (when (< i len)
-            (setq re (concat re (regexp-quote (string (aref pattern i)))))
-            (incf i)))
-         ((member c '(?\[ ?\] ?^ ?$ ?. ?+ ?\( ?\) ?\{ ?\} ?|))
-          (setq re (concat re "\\" (string c))))
-         (t (setq re (concat re (string c)))))))
-    (concat "\\`" re "\\(/.*\\)?\\'")))
+        (unless (memq c '(?- ?\]))
+          (when (eq c ?\\)
+            (setq i (1+ i))
+            (if (< i len)
+                (setq c (aref pattern i))
+              (setq c nil)))
+          (when c
+            (setq i (1+ i))
+            (when (< i len)
+              (cons c i))))))))
+
+(defun go-mod-ts-extras--path-match-class (pattern i)
+  "Parse a `[...]' class in PATTERN starting at index I.
+Return (TOKEN . NEXT-INDEX), or nil if the class is malformed."
+  (let ((len (length pattern))
+        (j (1+ i))
+        (negated nil)
+        (ranges nil)
+        (done nil)
+        (invalid nil))
+    (when (and (< j len) (eq (aref pattern j) ?^))
+      (setq negated t
+            j (1+ j)))
+    (while (and (not done) (not invalid))
+      (if (and (< j len)
+               (eq (aref pattern j) ?\])
+               ranges)
+          (setq done t
+                j (1+ j))
+        (let ((lo-result (go-mod-ts-extras--path-match-class-char pattern j)))
+          (if (not lo-result)
+              (setq invalid t)
+            (let ((lo (car lo-result))
+                  (hi nil))
+              (setq j (cdr lo-result))
+              (if (and (< j len) (eq (aref pattern j) ?-))
+                  (let ((hi-result
+                         (go-mod-ts-extras--path-match-class-char
+                          pattern (1+ j))))
+                    (if hi-result
+                        (setq hi (car hi-result)
+                              j (cdr hi-result))
+                      (setq invalid t)))
+                (setq hi lo))
+              (unless invalid
+                (push (cons lo hi) ranges)))))))
+    (when done
+      (cons (list 'class negated (nreverse ranges)) j))))
+
+(defun go-mod-ts-extras--path-match-parse (pattern)
+  "Parse PATTERN in Go `path.Match' syntax.
+Return (t . CHUNKS), or nil when PATTERN is malformed."
+  (let ((i 0)
+        (len (length pattern))
+        (chunks nil)
+        (invalid nil))
+    (while (and (< i len) (not invalid))
+      (let ((star nil)
+            (items nil)
+            (chunk-done nil))
+        (while (and (< i len) (eq (aref pattern i) ?*))
+          (setq star t
+                i (1+ i)))
+        (while (and (< i len) (not chunk-done) (not invalid))
+          (let ((c (aref pattern i)))
+            (cond
+             ((eq c ?*)
+              (setq chunk-done t))
+             ((eq c ??)
+              (push 'any items)
+              (setq i (1+ i)))
+             ((eq c ?\\)
+              (setq i (1+ i))
+              (if (< i len)
+                  (progn
+                    (push (cons 'literal (aref pattern i)) items)
+                    (setq i (1+ i)))
+                (setq invalid t)))
+             ((eq c ?\[)
+              (let ((class (go-mod-ts-extras--path-match-class pattern i)))
+                (if class
+                    (progn
+                      (push (car class) items)
+                      (setq i (cdr class)))
+                  (setq invalid t))))
+             (t
+              (push (cons 'literal c) items)
+              (setq i (1+ i))))))
+        (unless invalid
+          (push (cons star (nreverse items)) chunks))))
+    (when (not invalid)
+      (cons t (nreverse chunks)))))
+
+(defun go-mod-ts-extras--path-match-token-p (token char)
+  "Return non-nil when TOKEN matches CHAR."
+  (cond
+   ((eq token 'any)
+    (not (eq char ?/)))
+   ((eq (car-safe token) 'literal)
+    (eq (cdr token) char))
+   ((eq (car-safe token) 'class)
+    (let ((negated (nth 1 token))
+          (ranges (nth 2 token)))
+      (let ((matched (cl-some (lambda (range)
+                                (and (<= (car range) char)
+                                     (<= char (cdr range))))
+                              ranges)))
+        (if negated (not matched) matched))))
+   (t nil)))
+
+(defun go-mod-ts-extras--path-match-items (items name start)
+  "Match ITEMS against NAME starting at START.
+Return the index after the matched items, or nil."
+  (let ((i start)
+        (len (length name))
+        (ok t))
+    (dolist (token items)
+      (when ok
+        (if (or (>= i len)
+                (not (go-mod-ts-extras--path-match-token-p
+                      token (aref name i))))
+            (setq ok nil)
+          (setq i (1+ i)))))
+    (when ok i)))
+
+(defun go-mod-ts-extras--path-match-chunks (chunks name pos)
+  "Match CHUNKS against NAME starting at POS.
+Return non-nil when all of NAME is consumed."
+  (if (null chunks)
+      (= pos (length name))
+    (let* ((chunk (car chunks))
+           (star (car chunk))
+           (items (cdr chunk))
+           (rest (cdr chunks)))
+      (cond
+       ((and star (null items))
+        (and (null rest)
+             (null (cl-position ?/ name :start pos))))
+       (star
+        (let ((len (length name))
+              (i pos)
+              (matched nil)
+              (done nil))
+          (while (and (not matched) (not done))
+            (when-let* ((end (go-mod-ts-extras--path-match-items
+                              items name i)))
+              (when (go-mod-ts-extras--path-match-chunks rest name end)
+                (setq matched t)))
+            (if (and (< i len) (not (eq (aref name i) ?/)))
+                (setq i (1+ i))
+              (setq done t)))
+          matched))
+       (t
+        (when-let* ((end (go-mod-ts-extras--path-match-items
+                          items name pos)))
+          (go-mod-ts-extras--path-match-chunks rest name end)))))))
+
+(defun go-mod-ts-extras--path-match (pattern name)
+  "Return non-nil if PATTERN matches NAME in Go `path.Match' syntax.
+`*' and `?' do not match `/'; `[...]' supports ranges and negation."
+  (when-let* ((parsed (go-mod-ts-extras--path-match-parse pattern)))
+    (go-mod-ts-extras--path-match-chunks (cdr parsed) name 0)))
+
+(defun go-mod-ts-extras--path-prefix (target n)
+  "Return TARGET truncated to N+1 path elements, or nil if too few."
+  (let ((remaining n)
+        (i 0)
+        (len (length target))
+        (prefix target)
+        (done nil))
+    (while (and (< i len) (not done))
+      (when (eq (aref target i) ?/)
+        (if (= remaining 0)
+            (setq prefix (substring target 0 i)
+                  done t)
+          (setq remaining (1- remaining))))
+      (setq i (1+ i)))
+    (when (= remaining 0)
+      prefix)))
+
+(defun go-mod-ts-extras--match-prefix-patterns (globs target)
+  "Return non-nil if a pattern in comma-separated GLOBS matches TARGET.
+Matches Go's `module.MatchPrefixPatterns': each non-empty glob loses one
+trailing `/`, then matches the leading path elements of TARGET up to the
+glob's slash count plus one."
+  (let ((remaining globs)
+        (matched nil))
+    (while (and remaining (not matched))
+      (let* ((comma (cl-position ?\, remaining))
+             (glob (if comma (substring remaining 0 comma) remaining)))
+        (setq remaining (if comma (substring remaining (1+ comma)) nil))
+        (when (and (> (length glob) 0)
+                   (eq (aref glob (1- (length glob))) ?/))
+          (setq glob (substring glob 0 -1)))
+        (when (> (length glob) 0)
+          (let ((prefix (go-mod-ts-extras--path-prefix
+                         target (cl-count ?/ glob))))
+            (when (and prefix
+                       (go-mod-ts-extras--path-match glob prefix))
+              (setq matched t))))))
+    matched))
 
 (defun go-mod-ts-extras--private-p (module-path goprivate)
   "Return non-nil if MODULE-PATH matches a pattern in GOPRIVATE.
 GOPRIVATE is a comma-separated list of glob patterns in Go's
-`path.Match' syntax, where `*' does not match `/'."
-  (when goprivate
-    (cl-some (lambda (pat)
-               (string-match-p (go-mod-ts-extras--glob-to-regexp pat)
-                               module-path))
-             (split-string goprivate "," t " "))))
+`path.Match' syntax, where `*' does not match `/'.  Prefix matching
+follows Go's `module.MatchPrefixPatterns'."
+  (and goprivate
+       (go-mod-ts-extras--match-prefix-patterns goprivate module-path)))
 
 ;;; Module URL
 

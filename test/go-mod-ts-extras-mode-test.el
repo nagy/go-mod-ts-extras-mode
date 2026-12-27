@@ -658,7 +658,7 @@ require github.com/google/uuid v1.6.0
         (kill-buffer buf)))))
 
 (ert-deftest go-mod-ts-extras-mode-idempotent ()
-  "Enabling the mode twice should not double-register providers."
+  "Enabling the mode twice should not double-register providers or rules."
   (skip-unless (treesit-ready-p 'gomod))
   (let ((buf (go-mod-ts-extras-test--with-buffer
               "module m
@@ -670,7 +670,10 @@ require github.com/x v1.0.0
           (let ((count-before (length thing-at-point-provider-alist)))
             (go-mod-ts-extras-mode 1)
             (should (= (length thing-at-point-provider-alist)
-                       count-before))))
+                       count-before))
+            (should (= (cl-count 'go-mod-extras treesit-font-lock-settings
+                                 :key #'treesit-font-lock-setting-feature)
+                       1))))
       (kill-buffer buf))))
 
 (ert-deftest go-mod-ts-extras-mode-preserves-other-providers ()
@@ -847,6 +850,53 @@ require github.com/x v1.0.0
                                  (eq (treesit-font-lock-setting-feature s)
                                      'go-mod-extras))
                                treesit-font-lock-settings)))
+      (kill-buffer buf))))
+
+(ert-deftest go-mod-ts-extras-font-lock-removes-rules-when-option-off ()
+  "Disabling removes rules even when the highlight option is nil."
+  (skip-unless (treesit-ready-p 'gomod))
+  (let ((buf (go-mod-ts-extras-test--with-buffer
+              "module m
+
+go 1.26.3
+
+require github.com/x v1.0.0
+" t)))
+    (unwind-protect
+        (with-current-buffer buf
+          (font-lock-ensure)
+          (let ((go-mod-ts-extras-highlight-modules nil))
+            (go-mod-ts-extras-mode -1))
+          (should-not (cl-some (lambda (s)
+                                 (eq (treesit-font-lock-setting-feature s)
+                                     'go-mod-extras))
+                               treesit-font-lock-settings)))
+      (kill-buffer buf))))
+
+(ert-deftest go-mod-ts-extras-font-lock-option-updates-active-buffer ()
+  "Changing the highlight option refreshes active mode buffers."
+  (skip-unless (treesit-ready-p 'gomod))
+  (let ((buf (go-mod-ts-extras-test--with-buffer
+              "module m
+
+go 1.26.3
+
+require github.com/x v1.0.0
+" t)))
+    (unwind-protect
+        (with-current-buffer buf
+          (font-lock-ensure)
+          (customize-set-variable 'go-mod-ts-extras-highlight-modules nil)
+          (should-not (cl-some (lambda (s)
+                                 (eq (treesit-font-lock-setting-feature s)
+                                     'go-mod-extras))
+                               treesit-font-lock-settings))
+          (customize-set-variable 'go-mod-ts-extras-highlight-modules t)
+          (should (cl-some (lambda (s)
+                             (eq (treesit-font-lock-setting-feature s)
+                                 'go-mod-extras))
+                           treesit-font-lock-settings)))
+      (customize-set-variable 'go-mod-ts-extras-highlight-modules t)
       (kill-buffer buf))))
 
 (provide 'go-mod-ts-extras-mode-test)

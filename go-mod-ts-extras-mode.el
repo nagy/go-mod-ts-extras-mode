@@ -55,6 +55,8 @@
   :group 'go
   :prefix "go-mod-ts-extras-")
 
+(defvar go-mod-ts-extras-mode)
+
 (defcustom go-mod-ts-extras-pkg-url-template
   "https://pkg.go.dev/%s@%s"
   "Template for the pkg.go.dev URL of a Go module.
@@ -82,6 +84,13 @@ falling back to $GOPATH/pkg/mod and then ~/go/pkg/mod/."
 (defcustom go-mod-ts-extras-highlight-modules t
   "When non-nil, underline module paths in require/replace specs."
   :type 'boolean
+  :set (lambda (symbol value)
+         (set-default symbol value)
+         (dolist (buffer (buffer-list))
+           (with-current-buffer buffer
+             (when (and (bound-and-true-p go-mod-ts-extras-mode)
+                        (derived-mode-p 'go-mod-ts-mode))
+               (go-mod-ts-extras--sync-font-lock)))))
   :group 'go-mod-ts-extras)
 
 (defface go-mod-ts-extras-module-path-face
@@ -97,6 +106,37 @@ falling back to $GOPATH/pkg/mod and then ~/go/pkg/mod/."
    '((require_spec (module_path) @go-mod-ts-extras-module-path-face)
      (replace_spec (module_path) @go-mod-ts-extras-module-path-face)))
   "Treesit font-lock rules for go.mod module-path highlighting.")
+
+(defun go-mod-ts-extras--font-lock-feature-present-p ()
+  "Return non-nil when the go-mod-extras font-lock feature is installed."
+  (cl-some (lambda (setting)
+             (eq (treesit-font-lock-setting-feature setting)
+                 'go-mod-extras))
+           treesit-font-lock-settings))
+
+(defun go-mod-ts-extras--sync-font-lock ()
+  "Sync the go-mod-extras feature with mode and option state."
+  (let ((present (go-mod-ts-extras--font-lock-feature-present-p))
+        (wanted (and go-mod-ts-extras-mode
+                     go-mod-ts-extras-highlight-modules
+                     (derived-mode-p 'go-mod-ts-mode)
+                     (treesit-ready-p 'gomod))))
+    (cond
+     ((and wanted (not present))
+      (treesit-add-font-lock-rules go-mod-ts-extras--font-lock-rules)
+      ;; Enable just our feature.  A bare
+      ;; `treesit-font-lock-recompute-features' call would reset enablement
+      ;; from `treesit-font-lock-feature-list', which does not contain
+      ;; `go-mod-extras', silently disabling our rule.
+      (treesit-font-lock-recompute-features '(go-mod-extras))
+      (font-lock-flush)
+      (font-lock-ensure))
+     ((and (not wanted) present)
+      (setq-local treesit-font-lock-settings
+                  (cl-remove 'go-mod-extras treesit-font-lock-settings
+                             :key #'treesit-font-lock-setting-feature))
+      (font-lock-flush)
+      (font-lock-ensure)))))
 
 ;;; Tree-sitter helpers
 
@@ -206,8 +246,6 @@ because Go permits non-semver versions, which may carry uppercase letters."
 
 ;;; Thing-at-point providers
 
-(defvar go-mod-ts-extras-mode)
-
 (defun go-mod-ts-extras--active-p ()
   "Return non-nil when the mode can resolve go.mod context at point."
   (and go-mod-ts-extras-mode
@@ -307,17 +345,7 @@ When enabled, this mode:
               (cons '(url . go-mod-ts-extras--bounds-of-thing-at-point)
                     (remove '(url . go-mod-ts-extras--bounds-of-thing-at-point)
                             bounds-of-thing-at-point-provider-alist)))
-  ;; Treesit font-lock rules.  `treesit-add-font-lock-rules' appends the
-  ;; feature without shifting the features that are already enabled.
-  (when go-mod-ts-extras-highlight-modules
-    (treesit-add-font-lock-rules
-     go-mod-ts-extras--font-lock-rules)
-    ;; Enable just our feature.  A bare `treesit-font-lock-recompute-features'
-    ;; call would reset enablement from `treesit-font-lock-feature-list',
-    ;; which does not contain `go-mod-extras', silently disabling our rule.
-    (treesit-font-lock-recompute-features '(go-mod-extras))
-    (font-lock-flush)
-    (font-lock-ensure)))
+  (go-mod-ts-extras--sync-font-lock))
 
 (defun go-mod-ts-extras--disable ()
   "Unregister `thing-at-point' providers and treesit font-lock rules."
@@ -333,16 +361,7 @@ When enabled, this mode:
   (setq-local bounds-of-thing-at-point-provider-alist
               (remove '(url . go-mod-ts-extras--bounds-of-thing-at-point)
                       bounds-of-thing-at-point-provider-alist))
-  ;; Treesit font-lock rules.  Identify our settings by their feature.
-  (when go-mod-ts-extras-highlight-modules
-    (setq-local treesit-font-lock-settings
-                (cl-remove 'go-mod-extras treesit-font-lock-settings
-                           :key #'treesit-font-lock-setting-feature))
-    ;; Our rule is gone; no recompute needed.  (A bare
-    ;; `treesit-font-lock-recompute-features' call would reset other
-    ;; features' enablement from `treesit-font-lock-feature-list'.)
-    (font-lock-flush)
-    (font-lock-ensure)))
+  (go-mod-ts-extras--sync-font-lock))
 
 (provide 'go-mod-ts-extras-mode)
 ;;; go-mod-ts-extras-mode.el ends here
